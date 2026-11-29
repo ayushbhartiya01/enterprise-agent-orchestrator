@@ -1,3 +1,4 @@
+from functools import lru_cache
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -7,8 +8,22 @@ class Settings(BaseSettings):
     llm_base_url: str = "https://api.groq.com/openai/v1"
     llm_model: str = "llama-3.3-70b-versatile"
     max_agent_steps: int = Field(default=6, ge=1, le=50)
+    log_level: str = "INFO"
+
+    # Reliability settings (Phase 2)
+    llm_max_retries: int = Field(default=2, ge=0, le=5)
+    tool_timeout_seconds: float = Field(default=15.0, ge=0.5, le=120.0)
+    circuit_breaker_threshold: int = Field(default=3, ge=1, le=20)
+    circuit_breaker_cooldown_seconds: float = Field(default=30.0, ge=1.0, le=300.0)
+    max_identical_tool_calls: int = Field(default=2, ge=1, le=10)
+    require_human_approval: bool = False
+    ticket_db_path: str = ".data/tickets.db"
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 
-settings = Settings()
+@lru_cache
+def get_settings() -> Settings:
+    """Load and cache application settings on first use."""
+    return Settings()
+

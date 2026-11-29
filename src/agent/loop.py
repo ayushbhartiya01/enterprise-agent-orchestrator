@@ -1,7 +1,17 @@
 import asyncio
+import json
+import time
+import uuid
+from dataclasses import dataclass
+from typing import Any, Literal
 from openai import AsyncOpenAI
-from src.config import settings
+from src.config import Settings, get_settings
+from src.logging_utils import get_logger
+from src.reliability.guards import ApprovalGate, ApprovalRequest, RepeatCallGuard
+from src.reliability.resilience import CircuitBreaker, retry_async
 from src.tools.registry import ToolRegistry
+
+logger = get_logger(__name__)
 
 SYSTEM_PROMPT = """You are an enterprise operations agent.
 Your job is to answer employee questions accurately using internal policy documents and take authorized actions when requested.
@@ -14,63 +24,229 @@ Rules:
 """
 
 
+@dataclass
+class AgentRunResult:
+    answer: str
+    trace_id: str
+    status: Literal["completed", "max_steps_reached", "provider_error"]
+    steps_taken: int
+    tool_calls_count: int
+    prompt_tokens: int
+    completion_tokens: int
+    total_tokens: int
+    latency_ms: float
+
+
+def _sanitize_assistant_message(assistant_msg: Any) -> dict[str, Any]:
+    """Keep only standard OpenAI assistant message fields before re-sending history."""
+    payload: dict[str, Any] = {"role": "assistant"}
+    if getattr(assistant_msg, "content", None) is not None:
+        payload["content"] = assistant_msg.content
+    tool_calls = getattr(assistant_msg, "tool_calls", None)
+    if tool_calls:
+        payload["tool_calls"] = [
+            {
+                "id": tc.id,
+                "type": "function",
+                "function": {"name": tc.function.name, "arguments": tc.function.arguments},
+            }
+            for tc in tool_calls
+        ]
+    return payload
+
+
 class ReActAgent:
-    def __init__(self, registry: ToolRegistry) -> None:
+    def __init__(
+        self,
+        registry: ToolRegistry,
+        settings: Settings | None = None,
+        *,
+        approval_gate: ApprovalGate | None = None,
+        circuit_breaker: CircuitBreaker | None = None,
+    ) -> None:
+        cfg = settings or get_settings()
         self.client = AsyncOpenAI(
-            api_key=settings.llm_api_key,
-            base_url=settings.llm_base_url,
+            api_key=cfg.llm_api_key,
+            base_url=cfg.llm_base_url,
         )
         self.registry = registry
-        self.model = settings.llm_model
-        self.max_steps = settings.max_agent_steps
+        self.settings = cfg
+        self.model = cfg.llm_model
+        self.max_steps = cfg.max_agent_steps
+        self.approval_gate = approval_gate or ApprovalGate(
+            mode="deny_mutating" if cfg.require_human_approval else "auto_approve"
+        )
+        self.circuit_breaker = circuit_breaker or CircuitBreaker(
+            failure_threshold=cfg.circuit_breaker_threshold,
+            cooldown_seconds=cfg.circuit_breaker_cooldown_seconds,
+        )
 
     async def run(self, user_query: str) -> str:
-        messages: list[dict] = [
+        result = await self.run_with_trace(user_query)
+        return result.answer
+
+    async def _build_error_result(
+        self,
+        answer: str,
+        trace_id: str,
+        step: int,
+        tool_calls_count: int,
+        prompt_tokens: int,
+        completion_tokens: int,
+        total_tokens: int,
+        start_time: float,
+    ) -> AgentRunResult:
+        latency_ms = round((time.perf_counter() - start_time) * 1000, 2)
+        return AgentRunResult(
+            answer=answer,
+            trace_id=trace_id,
+            status="provider_error",
+            steps_taken=step,
+            tool_calls_count=tool_calls_count,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            total_tokens=total_tokens,
+            latency_ms=latency_ms,
+        )
+
+    async def run_with_trace(self, user_query: str) -> AgentRunResult:
+        trace_id = uuid.uuid4().hex[:12]
+        start_time = time.perf_counter()
+        prompt_tokens = completion_tokens = total_tokens = tool_calls_count = 0
+        repeat_guard = RepeatCallGuard(max_identical_calls=self.settings.max_identical_tool_calls)
+        messages: list[dict[str, Any]] = [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": user_query},
         ]
         tools = self.registry.get_openai_tools()
+        logger.info(
+            "Agent run started",
+            extra={"event_data": {"event": "agent.run.start", "trace_id": trace_id, "model": self.model}},
+        )
 
         for step in range(1, self.max_steps + 1):
-            print(f"\n--- [Step {step}/{self.max_steps}] Thinking ---")
-
+            logger.info("Agent reasoning step", extra={"event_data": {"event": "agent.step.start", "trace_id": trace_id, "step": step}})
             try:
-                response = await self.client.chat.completions.create(
-                    model=self.model,
-                    messages=messages,
-                    tools=tools if tools else None,
-                    tool_choice="auto",
-                    temperature=0.0,
+                kwargs: dict[str, Any] = {"model": self.model, "messages": messages, "temperature": 0.0}
+                if tools:
+                    kwargs["tools"] = tools
+                    kwargs["tool_choice"] = "auto"
+                response = await retry_async(
+                    lambda: self.client.chat.completions.create(**kwargs),
+                    max_retries=self.settings.llm_max_retries,
                 )
             except Exception as exc:
-                return f"Agent request failed: {type(exc).__name__}: {exc}"
+                error_msg = f"Agent request failed: {type(exc).__name__}: {exc}"
+                logger.error(error_msg, extra={"event_data": {"event": "agent.run.error", "trace_id": trace_id, "step": step}})
+                return await self._build_error_result(
+                    error_msg, trace_id, step, tool_calls_count, prompt_tokens, completion_tokens, total_tokens, start_time
+                )
 
-            if not response.choices:
-                return "Agent request failed: The model returned no completion choices."
+            usage = getattr(response, "usage", None)
+            if usage is not None:
+                prompt_tokens += getattr(usage, "prompt_tokens", 0) or 0
+                completion_tokens += getattr(usage, "completion_tokens", 0) or 0
+                total_tokens += getattr(usage, "total_tokens", 0) or 0
+
+            if not getattr(response, "choices", None):
+                return await self._build_error_result(
+                    "Agent request failed: The model returned no completion choices.",
+                    trace_id, step, tool_calls_count, prompt_tokens, completion_tokens, total_tokens, start_time,
+                )
+
             assistant_msg = response.choices[0].message
-            messages.append(assistant_msg.model_dump(exclude_none=True))
+            messages.append(_sanitize_assistant_message(assistant_msg))
 
-            # If the LLM did not call any tools, it has reached its final answer
-            if not assistant_msg.tool_calls:
-                print("--- [Done] Final Answer Reached ---")
-                return assistant_msg.content or ""
+            if not getattr(assistant_msg, "tool_calls", None):
+                latency_ms = round((time.perf_counter() - start_time) * 1000, 2)
+                logger.info(
+                    "Agent run completed",
+                    extra={"event_data": {"event": "agent.run.completed", "trace_id": trace_id, "steps_taken": step, "total_tokens": total_tokens, "latency_ms": latency_ms}},
+                )
+                return AgentRunResult(
+                    answer=assistant_msg.content or "",
+                    trace_id=trace_id,
+                    status="completed",
+                    steps_taken=step,
+                    tool_calls_count=tool_calls_count,
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=completion_tokens,
+                    total_tokens=total_tokens,
+                    latency_ms=latency_ms,
+                )
 
-            # Execute all requested tool calls concurrently
-            async def _run_single_call(tool_call):
-                fn_name = tool_call.function.name
-                fn_args = tool_call.function.arguments
-                print(f"  -> Calling Tool: {fn_name}({fn_args})")
-                output = await self.registry.execute_tool(fn_name, fn_args)
-                print(f"  <- Tool Output:  {output}")
-                return {
-                    "role": "tool",
-                    "tool_call_id": tool_call.id,
-                    "content": output,
-                }
+            # Pre-check repeat-call guard and human approval sequentially before concurrent execution
+            prechecked_outputs: dict[str, str] = {}
+            approved_calls: list[Any] = []
+            for tc in assistant_msg.tool_calls:
+                fn_name, fn_args = tc.function.name, tc.function.arguments
+                if not repeat_guard.check_and_record(fn_name, fn_args):
+                    logger.warning(
+                        "Duplicate tool call blocked",
+                        extra={"event_data": {"event": "agent.tool.duplicate_blocked", "trace_id": trace_id, "step": step, "tool_name": fn_name}},
+                    )
+                    prechecked_outputs[tc.id] = json.dumps(
+                        {
+                            "success": False,
+                            "error": f"Duplicate tool call blocked: '{fn_name}' was already called with identical arguments. Use the previous result or try a different approach.",
+                        }
+                    )
+                    continue
 
-            tool_results = await asyncio.gather(
-                *[_run_single_call(tc) for tc in assistant_msg.tool_calls]
-            )
-            messages.extend(tool_results)
+                registered = self.registry.get_tool(fn_name)
+                if registered is not None and registered.is_mutating:
+                    approved = await self.approval_gate.request_approval(
+                        ApprovalRequest(tool_name=fn_name, raw_arguments=fn_args, trace_id=trace_id, step=step)
+                    )
+                    if not approved:
+                        logger.warning(
+                            "Mutating tool call denied by approval gate",
+                            extra={"event_data": {"event": "agent.tool.denied", "trace_id": trace_id, "step": step, "tool_name": fn_name}},
+                        )
+                        prechecked_outputs[tc.id] = json.dumps(
+                            {
+                                "success": False,
+                                "error": f"Action '{fn_name}' was denied by the human approver. Explain this clearly and do not retry.",
+                            }
+                        )
+                        continue
+                approved_calls.append(tc)
 
-        return "Agent stopped: Maximum reasoning steps reached without a final answer."
+            async def _run_single_call(tool_call: Any) -> dict[str, Any]:
+                fn_name, fn_args = tool_call.function.name, tool_call.function.arguments
+                tool_start = time.perf_counter()
+                output = await self.registry.execute_tool(
+                    fn_name,
+                    fn_args,
+                    timeout_seconds=self.settings.tool_timeout_seconds,
+                    circuit_breaker=self.circuit_breaker,
+                )
+                tool_ms = round((time.perf_counter() - tool_start) * 1000, 2)
+                logger.info(
+                    "Tool executed",
+                    extra={"event_data": {"event": "agent.tool.executed", "trace_id": trace_id, "step": step, "tool_name": fn_name, "latency_ms": tool_ms}},
+                )
+                return {"role": "tool", "tool_call_id": tool_call.id, "content": output}
+
+            executed = await asyncio.gather(*[_run_single_call(tc) for tc in approved_calls])
+            executed_by_id = {item["tool_call_id"]: item for item in executed}
+            tool_calls_count += len(assistant_msg.tool_calls)
+            for tc in assistant_msg.tool_calls:
+                if tc.id in prechecked_outputs:
+                    messages.append({"role": "tool", "tool_call_id": tc.id, "content": prechecked_outputs[tc.id]})
+                else:
+                    messages.append(executed_by_id[tc.id])
+
+        latency_ms = round((time.perf_counter() - start_time) * 1000, 2)
+        logger.warning("Agent reached maximum steps", extra={"event_data": {"event": "agent.run.max_steps", "trace_id": trace_id, "steps_taken": self.max_steps, "latency_ms": latency_ms}})
+        return AgentRunResult(
+            answer="Agent stopped: Maximum reasoning steps reached without a final answer.",
+            trace_id=trace_id,
+            status="max_steps_reached",
+            steps_taken=self.max_steps,
+            tool_calls_count=tool_calls_count,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            total_tokens=total_tokens,
+            latency_ms=latency_ms,
+        )
