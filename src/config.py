@@ -1,6 +1,12 @@
 from functools import lru_cache
+from pathlib import Path
+from typing import Literal
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_DEFAULT_RAG_DIR = str(
+    (Path(__file__).resolve().parents[3] / "RAG project" / "enterprise-llama-rag")
+)
 
 
 class Settings(BaseSettings):
@@ -18,6 +24,11 @@ class Settings(BaseSettings):
     max_identical_tool_calls: int = Field(default=2, ge=1, le=10)
     require_human_approval: bool = False
     ticket_db_path: str = ".data/tickets.db"
+
+    # MCP settings (Phase 3)
+    mcp_rag_transport: Literal["none", "stdio", "streamable-http"] = "none"
+    mcp_rag_project_dir: str = _DEFAULT_RAG_DIR
+    mcp_rag_url: str = "http://127.0.0.1:8001/mcp"
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
