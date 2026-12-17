@@ -7,6 +7,7 @@ from src.config import get_settings
 from src.logging_utils import configure_logging
 from src.mcp.client import MCPServerConfig, MCPToolClient
 from src.reliability.guards import ApprovalGate, cli_approval_prompt
+from src.security.rbac import Role, UserContext
 from src.tools.action_tools import create_support_ticket, search_enterprise_knowledge
 from src.tools.registry import ToolRegistry
 from src.tools.schemas import CreateSupportTicketInput, SearchKnowledgeInput
@@ -18,6 +19,9 @@ async def run(
     auto_approve: bool = False,
     use_mcp: bool = False,
     mcp_url: str | None = None,
+    user_id: str = "cli-user",
+    role: Role = "security_admin",
+    department: str = "all",
 ) -> None:
     settings = get_settings()
     configure_logging(settings.log_level)
@@ -80,8 +84,9 @@ async def run(
             else ApprovalGate(mode="callback", callback=cli_approval_prompt)
         )
         agent = ReActAgent(registry=registry, settings=settings, approval_gate=approval_gate)
+        user_context = UserContext(user_id=user_id, role=role, department=department)
 
-        result = await agent.run_with_trace(query)
+        result = await agent.run_with_trace(query, user_context=user_context)
         print(f"\nFinal Response:\n{result.answer}")
         print(
             f"\n[Run Summary] trace_id={result.trace_id} status={result.status} "
@@ -108,6 +113,14 @@ async def main() -> None:
         default=None,
         help="Connect to an enterprise-llama-rag MCP server via Streamable HTTP URL.",
     )
+    parser.add_argument("--user-id", default="cli-user", help="Actor user ID for RBAC & audit.")
+    parser.add_argument(
+        "--role",
+        choices=["employee", "it_support", "security_admin"],
+        default="security_admin",
+        help="Actor role for RBAC enforcement.",
+    )
+    parser.add_argument("--department", default="all", help="Actor department scope.")
     parsed = parser.parse_args()
     query = parsed.query or (
         "Check our employee data retention policy, and if there is a rule about "
@@ -119,6 +132,9 @@ async def main() -> None:
         auto_approve=parsed.auto_approve,
         use_mcp=parsed.mcp,
         mcp_url=parsed.mcp_url,
+        user_id=parsed.user_id,
+        role=parsed.role,
+        department=parsed.department,
     )
 
 

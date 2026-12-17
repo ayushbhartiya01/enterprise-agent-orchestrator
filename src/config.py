@@ -24,6 +24,8 @@ class Settings(BaseSettings):
     max_identical_tool_calls: int = Field(default=2, ge=1, le=10)
     require_human_approval: bool = False
     ticket_db_path: str = ".data/tickets.db"
+    audit_db_path: str = ".data/audit.db"
+    trace_log_path: str = ".data/traces.jsonl"
 
     # MCP settings (Phase 3)
     mcp_rag_transport: Literal["none", "stdio", "streamable-http"] = "none"
