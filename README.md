@@ -55,3 +55,12 @@ uv run pytest
 - `src/tools/registry.py`: Tool registration and execution
 - `src/tools/schemas.py`: Pydantic tool contracts
 - `src/tools/action_tools.py`: Knowledge and ticketing implementations
+
+
+
+
+MCP : End-to-End Flow in Action
+
+1. Your Agent initializes MCPServerConfig pointing to your RAG repo's folder (cwd) and command.
+2. MCPToolClient connects, runs register_tools(registry), and pulls your RAG server's search tool into ToolRegistry.
+3. When you ask the agent a question, the LLM sees the tool description, invokes _call_remote, which secretly sends the query across the MCP session to your RAG repo and brings back the retrieved context.
