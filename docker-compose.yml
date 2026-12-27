@@ -1,0 +1,47 @@
+services:
+  qdrant:
+    image: qdrant/qdrant:v1.16.3
+    volumes:
+      - qdrant_data:/qdrant/storage
+    ports:
+      - "127.0.0.1:6333:6333"
+
+  rag-mcp:
+    build:
+      context: ../../RAG project/enterprise-llama-rag
+    env_file:
+      - ../../RAG project/enterprise-llama-rag/.env
+    environment:
+      QDRANT_URL: http://qdrant:6333
+    entrypoint:
+      [
+        "/opt/venv/bin/python",
+        "-m",
+        "llama_rag.mcp_server",
+        "--transport",
+        "streamable-http",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8001",
+      ]
+    ports:
+      - "127.0.0.1:8001:8001"
+    depends_on:
+      - qdrant
+
+  orchestrator-api:
+    build:
+      context: .
+    env_file:
+      - .env
+    environment:
+      MCP_RAG_TRANSPORT: streamable-http
+      MCP_RAG_URL: http://rag-mcp:8001/mcp
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      - rag-mcp
+
+volumes:
+  qdrant_data:

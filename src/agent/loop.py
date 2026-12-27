@@ -7,6 +7,7 @@ from typing import Any, Literal
 from openai import AsyncOpenAI
 from src.config import Settings, get_settings
 from src.logging_utils import get_logger
+from src.observability.tracer import SpanRecord, TraceCollector, estimate_cost_usd
 from src.reliability.guards import ApprovalGate, ApprovalRequest, RepeatCallGuard
 from src.reliability.resilience import CircuitBreaker, retry_async
 from src.security.audit import AuditLogger
@@ -39,6 +40,7 @@ class AgentRunResult:
     completion_tokens: int
     total_tokens: int
     latency_ms: float
+    estimated_cost_usd: float = 0.0
 
 
 def _sanitize_assistant_message(assistant_msg: Any) -> dict[str, Any]:
@@ -69,6 +71,7 @@ class ReActAgent:
         circuit_breaker: CircuitBreaker | None = None,
         rbac_policy: RBACPolicy | None = None,
         audit_logger: AuditLogger | None = None,
+        trace_collector: TraceCollector | None = None,
     ) -> None:
         cfg = settings or get_settings()
         self.client = AsyncOpenAI(
@@ -88,6 +91,7 @@ class ReActAgent:
         )
         self.rbac_policy = rbac_policy or RBACPolicy()
         self.audit_logger = audit_logger or AuditLogger(cfg.audit_db_path)
+        self.trace_collector = trace_collector or TraceCollector(cfg.trace_log_path)
 
     async def run(self, user_query: str, *, user_context: UserContext | None = None) -> str:
         result = await self.run_with_trace(user_query, user_context=user_context)
@@ -125,6 +129,7 @@ class ReActAgent:
     ) -> AgentRunResult:
         actor = user_context or UserContext()
         trace_id = uuid.uuid4().hex[:12]
+        root_span_id = SpanRecord.new_span_id()
         start_time = time.perf_counter()
         prompt_tokens = completion_tokens = total_tokens = tool_calls_count = 0
         repeat_guard = RepeatCallGuard(max_identical_calls=self.settings.max_identical_tool_calls)
@@ -149,6 +154,7 @@ class ReActAgent:
 
         for step in range(1, self.max_steps + 1):
             logger.info("Agent reasoning step", extra={"event_data": {"event": "agent.step.start", "trace_id": trace_id, "step": step}})
+            llm_start = time.perf_counter()
             try:
                 kwargs: dict[str, Any] = {"model": self.model, "messages": messages, "temperature": 0.0}
                 if tools:
@@ -159,17 +165,37 @@ class ReActAgent:
                     max_retries=self.settings.llm_max_retries,
                 )
             except Exception as exc:
+                llm_ms = round((time.perf_counter() - llm_start) * 1000, 2)
+                self.trace_collector.emit(
+                    SpanRecord(
+                        trace_id=trace_id, span_id=SpanRecord.new_span_id(), parent_span_id=root_span_id,
+                        name="llm.chat", status="error", duration_ms=llm_ms,
+                        attributes={"step": step, "model": self.model, "error": type(exc).__name__},
+                    )
+                )
                 error_msg = f"Agent request failed: {type(exc).__name__}: {exc}"
                 logger.error(error_msg, extra={"event_data": {"event": "agent.run.error", "trace_id": trace_id, "step": step}})
                 return await self._build_error_result(
                     error_msg, trace_id, step, tool_calls_count, prompt_tokens, completion_tokens, total_tokens, start_time
                 )
 
+            llm_ms = round((time.perf_counter() - llm_start) * 1000, 2)
             usage = getattr(response, "usage", None)
+            step_prompt = step_completion = step_total = 0
             if usage is not None:
-                prompt_tokens += getattr(usage, "prompt_tokens", 0) or 0
-                completion_tokens += getattr(usage, "completion_tokens", 0) or 0
-                total_tokens += getattr(usage, "total_tokens", 0) or 0
+                step_prompt = getattr(usage, "prompt_tokens", 0) or 0
+                step_completion = getattr(usage, "completion_tokens", 0) or 0
+                step_total = getattr(usage, "total_tokens", 0) or 0
+                prompt_tokens += step_prompt
+                completion_tokens += step_completion
+                total_tokens += step_total
+            self.trace_collector.emit(
+                SpanRecord(
+                    trace_id=trace_id, span_id=SpanRecord.new_span_id(), parent_span_id=root_span_id,
+                    name="llm.chat", status="ok", duration_ms=llm_ms,
+                    attributes={"step": step, "model": self.model, "tokens": step_total},
+                )
+            )
 
             if not getattr(response, "choices", None):
                 return await self._build_error_result(
@@ -182,6 +208,14 @@ class ReActAgent:
 
             if not getattr(assistant_msg, "tool_calls", None):
                 latency_ms = round((time.perf_counter() - start_time) * 1000, 2)
+                cost = estimate_cost_usd(prompt_tokens, completion_tokens)
+                self.trace_collector.emit(
+                    SpanRecord(
+                        trace_id=trace_id, span_id=root_span_id, parent_span_id=None,
+                        name="agent.run", status="completed", duration_ms=latency_ms,
+                        attributes={"steps": step, "tool_calls": tool_calls_count, "total_tokens": total_tokens, "cost_usd": cost},
+                    )
+                )
                 logger.info(
                     "Agent run completed",
                     extra={"event_data": {"event": "agent.run.completed", "trace_id": trace_id, "steps_taken": step, "total_tokens": total_tokens, "latency_ms": latency_ms}},
@@ -196,6 +230,7 @@ class ReActAgent:
                     completion_tokens=completion_tokens,
                     total_tokens=total_tokens,
                     latency_ms=latency_ms,
+                    estimated_cost_usd=cost,
                 )
 
             # Pre-check repeat-call guard, RBAC, and human approval sequentially before concurrent execution
@@ -283,6 +318,14 @@ class ReActAgent:
                     trace_id=trace_id, step=step, user_id=actor.user_id, role=actor.role,
                     tool_name=fn_name, raw_arguments=fn_args, decision="allowed",
                     success=tool_ok, injection_flagged=bool(injection_flags), latency_ms=tool_ms,
+                )
+                reg_tool = self.registry.get_tool(fn_name)
+                self.trace_collector.emit(
+                    SpanRecord(
+                        trace_id=trace_id, span_id=SpanRecord.new_span_id(), parent_span_id=root_span_id,
+                        name="tool.execute", status="ok" if tool_ok else "error", duration_ms=tool_ms,
+                        attributes={"step": step, "tool_name": fn_name, "source": reg_tool.source if reg_tool else "unknown"},
+                    )
                 )
                 logger.info(
                     "Tool executed",

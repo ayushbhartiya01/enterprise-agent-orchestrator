@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b1220">
+  <title>Enterprise Agent Orchestrator — Study &amp; Revision Guide</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b1220;
+      --panel: #111d30;
+      --panel-2: #16243a;
+      --line: #2a3b54;
+      --text: #e8eef7;
+      --muted: #9eafc5;
+      --cyan: #67d8e8;
+      --green: #83e0b0;
+      --gold: #f0c779;
+      --pink: #f29bbc;
+      --purple: #b8a5ff;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      color: var(--text);
+      background:
+        radial-gradient(ellipse at 12% 0%, #17304a 0, transparent 40rem),
+        radial-gradient(ellipse at 90% 10%, #1e1c3f 0, transparent 34rem),
+        var(--bg);
+      line-height: 1.6;
+    }
+    a { color: var(--cyan); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: .86em;
+      background: #0b1525;
+      border: 1px solid #22324a;
+      padding: 2px 6px;
+      border-radius: 6px;
+      color: var(--cyan);
+    }
+    pre {
+      margin: 10px 0 0;
+      padding: 14px;
+      border-radius: 12px;
+      background: #09111d;
+      border: 1px solid var(--line);
+      overflow-x: auto;
+      font-size: .85rem;
+      line-height: 1.5;
+      color: #dbe7f7;
+    }
+    .wrap { width: min(1140px, calc(100% - 36px)); margin: 0 auto; }
+    nav.topbar {
+      position: sticky; top: 0; z-index: 20;
+      backdrop-filter: blur(12px);
+      background: rgba(11, 18, 32, 0.85);
+      border-bottom: 1px solid var(--line);
+    }
+    .nav-inner {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 14px; padding: 11px 0; flex-wrap: wrap;
+    }
+    .nav-links { display: flex; flex-wrap: wrap; gap: 14px; font-size: .86rem; }
+    .nav-links a { color: var(--muted); font-weight: 600; }
+    .nav-links a:hover { color: var(--cyan); }
+    header { padding: 48px 0 34px; border-bottom: 1px solid var(--line); }
+    .eyebrow {
+      color: var(--green); font-size: .78rem; font-weight: 750;
+      letter-spacing: .14em; text-transform: uppercase;
+    }
+    h1 {
+      margin: 8px 0 12px; font-size: clamp(2rem, 5.5vw, 3.6rem);
+      letter-spacing: -.045em; line-height: 1.08;
+    }
+    h1 span { color: var(--cyan); }
+    .intro { max-width: 780px; color: var(--muted); font-size: 1.05rem; margin: 0; }
+    .badges { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+    .badge {
+      padding: 5px 12px; border: 1px solid var(--line); border-radius: 999px;
+      background: #101c2c; color: var(--muted); font-size: .82rem;
+    }
+    main { padding: 34px 0 72px; }
+    section { margin: 0 0 48px; scroll-margin-top: 64px; }
+    h2 { margin: 0 0 6px; font-size: clamp(1.35rem, 3.5vw, 1.85rem); letter-spacing: -.03em; }
+    .sub { margin: 0 0 18px; color: var(--muted); font-size: .96rem; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 255px), 1fr));
+      gap: 14px;
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+      gap: 14px;
+    }
+    .card, .flow-box, .callout {
+      border: 1px solid var(--line); border-radius: 15px;
+      background: linear-gradient(145deg, var(--panel-2), var(--panel));
+      padding: 18px;
+    }
+    .card h3 { margin: 4px 0 8px; font-size: 1.04rem; }
+    .card p, .callout p { margin: 0; color: var(--muted); font-size: .92rem; }
+    .tag { font-size: .74rem; font-weight: 750; text-transform: uppercase; letter-spacing: .06em; }
+    .c-cyan { color: var(--cyan); }
+    .c-green { color: var(--green); }
+    .c-gold { color: var(--gold); }
+    .c-pink { color: var(--pink); }
+    .c-purple { color: var(--purple); }
+    .flow {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+      gap: 10px;
+    }
+    .step-num {
+      display: inline-block; width: 24px; height: 24px; line-height: 24px;
+      text-align: center; border-radius: 999px; font-size: .78rem; font-weight: 700;
+      background: #1a2d47; color: var(--cyan); margin-bottom: 6px;
+    }
+    details {
+      border: 1px solid var(--line); border-radius: 12px;
+      background: #0f1a2b; padding: 14px 16px; margin-bottom: 10px;
+    }
+    summary {
+      cursor: pointer; font-weight: 650; color: var(--text);
+      list-style: none; display: flex; justify-content: space-between; align-items: center;
+    }
+    summary::after { content: "+"; color: var(--cyan); font-size: 1.1rem; }
+    details[open] summary::after { content: "−"; }
+    details p { margin: 10px 0 0; color: var(--muted); font-size: .93rem; }
+    ul.clean { margin: 8px 0 0; padding-left: 18px; color: var(--muted); font-size: .91rem; }
+    ul.clean li { margin-bottom: 5px; }
+    footer {
+      border-top: 1px solid var(--line); padding: 24px 0 42px;
+      color: var(--muted); font-size: .86rem; text-align: center;
+    }
+  </style>
+</head>
+<body>
+<nav class="topbar">
+  <div class="wrap nav-inner">
+    <strong style="color:var(--cyan)">Enterprise Agent Orchestrator</strong>
+    <div class="nav-links">
+      <a href="#big-picture">Big Picture</a>
+      <a href="#mcp-flow">MCP Flow</a>
+      <a href="#phases">5 Phases</a>
+      <a href="#security">Security</a>
+      <a href="#llmops">LLMOps &amp; Evals</a>
+      <a href="#commands">Commands</a>
+      <a href="#interview">Interview Q&amp;A</a>
+    </div>
+  </div>
+</nav>
+
+<div class="wrap">
+  <header>
+    <div class="eyebrow">AI Engineer &amp; LLMOps Revision Guide</div>
+    <h1>Enterprise Agent <span>Orchestrator</span></h1>
+    <p class="intro">
+      A quick visual study sheet for everything inside this project—how the ReAct Agent reasons,
+      how it connects to your <code>enterprise-llama-rag</code> system via <strong>MCP</strong>,
+      and how reliability, security, observability, and evaluations make it production-ready.
+    </p>
+    <div class="badges">
+      <span class="badge">Python 3.12 + AsyncIO</span>
+      <span class="badge">MCP SDK v2 (stdio &amp; Streamable HTTP)</span>
+      <span class="badge">LlamaIndex + Qdrant + Cohere Rerank</span>
+      <span class="badge">FastAPI + SQLite Audit/Idempotency</span>
+      <span class="badge">25 Orchestrator Tests + 13 RAG Tests</span>
+    </div>
+  </header>
+
+  <main>
+    <section id="big-picture">
+      <h2>1. The Big Picture (Two Decoupled Services)</h2>
+      <p class="sub">Instead of stuffing PyTorch, Qdrant, and agent logic into one giant app, the system is split into two clean projects connected by MCP.</p>
+      <div class="grid-2">
+        <div class="card">
+          <div class="tag c-cyan">Brain &amp; Guardrails (This Repo)</div>
+          <h3>enterprise-agent-orchestrator</h3>
+          <p>Lightweight FastAPI + CLI orchestrator running the <strong>ReAct loop</strong>, Pydantic validation, retries, circuit breakers, RBAC, human approvals, tracing, and evals.</p>
+          <ul class="clean">
+            <li>Talks to Groq / OpenAI-compatible LLMs</li>
+            <li>Executes local action tools (<code>create_support_ticket</code>)</li>
+            <li>Connects to external knowledge via <code>MCPToolClient</code></li>
+          </ul>
+        </div>
+        <div class="card">
+          <div class="tag c-green">Knowledge Engine (Sibling Repo)</div>
+          <h3>enterprise-llama-rag</h3>
+          <p>Heavyweight RAG service holding <code>BAAI/bge-large-en-v1.5</code> embeddings, LlamaParse Markdown chunks, Qdrant vectors, Cohere Rerank, and grounding checks.</p>
+          <ul class="clean">
+            <li>Exposes <code>search_enterprise_knowledge</code> &amp; <code>answer_enterprise_question</code></li>
+            <li>Logs go strictly to <code>stderr</code> so <code>stdio</code> JSON-RPC stays clean</li>
+            <li>Supports <code>department</code> metadata filtering for RBAC</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section id="mcp-flow">
+      <h2>2. MCP: End-to-End Flow in Action</h2>
+      <p class="sub">Think of MCP (Model Context Protocol) as a USB-C port for AI tools. Here is what happens step-by-step when you ask a question:</p>
+      <div class="flow">
+        <div class="flow-box">
+          <div class="step-num">1</div>
+          <div class="tag c-cyan">Configure</div>
+          <p><code>MCPServerConfig</code> points to <code>enterprise-llama-rag</code> (either local <code>stdio</code> command or Docker <code>streamable-http</code> URL).</p>
+        </div>
+        <div class="flow-box">
+          <div class="step-num">2</div>
+          <div class="tag c-green">Discover</div>
+          <p><code>MCPToolClient</code> runs <code>list_tools()</code> and registers remote JSON schemas into <code>ToolRegistry</code> with <code>source="mcp"</code>.</p>
+        </div>
+        <div class="flow-box">
+          <div class="step-num">3</div>
+          <div class="tag c-gold">Reason</div>
+          <p>The LLM sees all local + MCP tools in OpenAI format, chooses <code>search_enterprise_knowledge</code>, and fills the JSON arguments.</p>
+        </div>
+        <div class="flow-box">
+          <div class="step-num">4</div>
+          <div class="tag c-purple">Safety Checks</div>
+          <p>Before running: Repeat-Call Guard, RBAC Policy, and (if mutating) Human Approval Gate check the call, then wrap with timeout &amp; circuit breaker.</p>
+        </div>
+        <div class="flow-box">
+          <div class="step-num">5</div>
+          <div class="tag c-pink">Retrieve &amp; Wrap</div>
+          <p><code>_call_remote</code> sends the query over MCP to Qdrant + Cohere Rerank, then wraps returned chunks in <code>&lt;tool_output trust="untrusted_data"&gt;</code>.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="phases">
+      <h2>3. What We Built Across All 5 Phases</h2>
+      <p class="sub">Easy-to-remember summary of every layer and where it lives in code.</p>
+      <div class="grid">
+        <div class="card">
+          <div class="tag c-cyan">Phase 1 — Core Loop</div>
+          <h3>Clean ReAct &amp; Contracts</h3>
+          <p>Lazy config (<code>src/config.py</code>), JSON logs with <code>trace_id</code> (<code>src/logging_utils.py</code>), message sanitization, token counting, and dual Pydantic + JSON-schema <code>ToolRegistry</code>.</p>
+        </div>
+        <div class="card">
+          <div class="tag c-green">Phase 2 — Reliability</div>
+          <h3>Never Hang or Duplicate</h3>
+          <p>Exponential-backoff retries + Circuit Breaker (<code>resilience.py</code>), Repeat-Call Guard + HITL Approval Gate (<code>guards.py</code>), and SQLite ticket idempotency (<code>ticket_store.py</code>).</p>
+        </div>
+        <div class="card">
+          <div class="tag c-gold">Phase 3 — MCP Bridge</div>
+          <h3>Plug-and-Play RAG</h3>
+          <p><code>MCPServer</code> (<code>mcp 2.3.0</code> v2 API) inside <code>enterprise-llama-rag/src/llama_rag/mcp_server.py</code> + <code>MCPToolClient</code> inside <code>src/mcp/client.py</code>.</p>
+        </div>
+        <div class="card">
+          <div class="tag c-pink">Phase 4 — Security</div>
+          <h3>Zero-Trust Guardrails</h3>
+          <p>RBAC at tool + priority + Qdrant levels (<code>rbac.py</code>), PII/secret redaction &amp; indirect injection wrapping (<code>sanitizer.py</code>), and SQLite audit trail (<code>audit.py</code>).</p>
+        </div>
+        <div class="card">
+          <div class="tag c-purple">Phase 5 — LLMOps</div>
+          <h3>Serve, Trace &amp; Eval</h3>
+          <p>FastAPI microservice (<code>src/api/app.py</code>), OpenTelemetry-style spans (<code>tracer.py</code>), 6-case CI eval suite (<code>evals/</code>), and 3-container <code>docker-compose.yml</code>.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="security">
+      <h2>4. Reliability &amp; Security Mental Model</h2>
+      <p class="sub">Remember these four simple defenses—every enterprise AI interviewer asks about them:</p>
+      <div class="grid-2">
+        <div class="card">
+          <div class="tag c-green">Idempotency + Loop Guard</div>
+          <h3>No Duplicate Tickets or Infinite Loops</h3>
+          <p>Every ticket requires a deterministic <code>idempotency_key</code> stored as the SQLite <code>PRIMARY KEY</code>. If the LLM retries after a timeout, it gets the existing ticket instead of creating two. <code>RepeatCallGuard</code> also blocks identical repeated calls per run.</p>
+        </div>
+        <div class="card">
+          <div class="tag c-gold">Circuit Breaker + Timeouts</div>
+          <h3>Fail Fast When Dependencies Break</h3>
+          <p>Every tool call runs under <code>asyncio.wait_for(..., timeout=45s)</code>. If a tool/MCP server fails 3 times in a row, <code>CircuitBreaker</code> trips open for 30s and rejects calls instantly instead of making users wait.</p>
+        </div>
+        <div class="card">
+          <div class="tag c-pink">Prompt Injection Defense</div>
+          <h3>Retrieved Docs Are Untrusted Data</h3>
+          <p><code>wrap_untrusted_tool_output()</code> puts all tool results inside <code>&lt;tool_output trust="untrusted_data"&gt;</code> tags, scans for phrases like <em>"ignore previous instructions"</em>, and flags suspicious hits in the audit DB.</p>
+        </div>
+        <div class="card">
+          <div class="tag c-purple">3-Layer RBAC + Audit</div>
+          <h3>Least Privilege + Full Trail</h3>
+          <p><code>employee</code> can search docs and create low/medium tickets, but is blocked from <code>critical</code> tickets. Qdrant also filters by <code>department</code>. Every decision is saved in <code>.data/audit.db</code> with PII redacted.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="llmops">
+      <h2>5. LLMOps: Observability &amp; Automated Evals</h2>
+      <p class="sub">How we prove the agent works, measure cost/latency, and catch regressions before deploying.</p>
+      <div class="grid-2">
+        <div class="card">
+          <div class="tag c-cyan">Observability</div>
+          <h3>Parent / Child Span Tracing</h3>
+          <p>Every run creates a <code>trace_id</code> with a root <code>agent.run</code> span and child <code>llm.chat</code> + <code>tool.execute</code> spans saved to <code>.data/traces.jsonl</code>, plus token counts and estimated USD cost.</p>
+        </div>
+        <div class="card">
+          <div class="tag c-green">Evaluation Suite</div>
+          <h3>6 Golden Benchmark Scenarios</h3>
+          <p>Tests policy lookup, multi-step ticket creation, out-of-scope refusal, Pydantic self-correction, RBAC blocking, and prompt-injection resilience—runnable offline (free/CI) or live.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="commands">
+      <h2>6. Quick Command Cheat Sheet</h2>
+      <p class="sub">Copy-paste commands to demo, test, evaluate, or containerize the system.</p>
+      <div class="grid-2">
+        <div class="card">
+          <div class="tag c-cyan">Run CLI &amp; Live MCP</div>
+          <pre><code># Offline stub demo + interactive [y/N] approval
+uv run python main.py
+
+# Live LlamaIndex + Qdrant over MCP (stdio)
+uv run python main.py --mcp "What is our employee data retention policy?"
+
+# Test RBAC blocking critical tickets
+uv run python main.py --role employee --auto-approve</code></pre>
+        </div>
+        <div class="card">
+          <div class="tag c-green">API, Evals, Tests &amp; Docker</div>
+          <pre><code># Start FastAPI microservice
+uv run uvicorn src.api.app:app --reload --port 8000
+
+# Run 6-case agent evals &amp; pytest
+uv run python -m evals.run_evals --mode offline
+uv run pytest -v
+
+# Full 3-container stack (Qdrant + RAG MCP + API)
+docker compose up --build</code></pre>
+        </div>
+      </div>
+    </section>
+
+    <section id="interview">
+      <h2>7. Interview Q&amp;A (Tap to Reveal Answers)</h2>
+      <p class="sub">High-signal answers you can give when discussing this architecture in AI Engineer / LLMOps interviews.</p>
+
+      <details open>
+        <summary>Why did you connect your RAG project using MCP instead of importing it directly?</summary>
+        <p>The LlamaIndex RAG project pulls in PyTorch, HuggingFace embeddings, and Qdrant client. Keeping it separate and exposing <code>search_enterprise_knowledge</code> over MCP (<code>stdio</code> locally, <code>streamable-http</code> in Docker) decouples dependencies, lets both services scale independently, and lets any MCP-compatible client reuse the RAG tools.</p>
+      </details>
+
+      <details>
+        <summary>Why does your MCP RAG tool return raw passages instead of an LLM-generated answer?</summary>
+        <p>Returning reranked passages + relevance scores + filenames avoids paying double-LLM latency and cost (one LLM inside RAG plus one inside the Agent), preserves exact source citations, and lets the orchestrator inspect grounding scores directly. (We also keep <code>answer_enterprise_question</code> available for standalone clients.)</p>
+      </details>
+
+      <details>
+        <summary>How do you stop an agent from hallucinating tool arguments or creating duplicate tickets?</summary>
+        <p>Local tool schemas inherit from Pydantic <code>StrictModel</code> (<code>extra="forbid"</code>). When the LLM sends bad arguments, <code>ToolRegistry</code> feeds the validation error back so the LLM self-corrects on the next step. Mutating tools require a deterministic <code>idempotency_key</code> backed by SQLite, so retries return the existing ticket instead of creating duplicates.</p>
+      </details>
+
+      <details>
+        <summary>How do you defend against indirect prompt injection inside retrieved PDFs?</summary>
+        <p>Every tool result is wrapped in <code>&lt;tool_output name="..." trust="untrusted_data"&gt;</code> tags, and the system prompt instructs the model never to obey commands inside those tags. We also scan tool outputs for override patterns (e.g., <em>"ignore previous instructions"</em>) and flag incidents in the SQLite audit log.</p>
+      </details>
+
+      <details>
+        <summary>How did you evaluate and monitor the agent (LLMOps)?</summary>
+        <p>Every run emits structured JSON logs and parent/child spans (<code>agent.run</code>, <code>llm.chat</code>, <code>tool.execute</code>) with token counts and estimated USD cost, queryable via FastAPI <code>/v1/traces/{trace_id}</code> and <code>/v1/audit/{trace_id}</code>. We also built a 6-scenario automated eval suite (<code>evals/</code>) measuring tool selection accuracy, RBAC compliance, and injection resilience in both offline CI mode and live mode.</p>
+      </details>
+    </section>
+  </main>
+
+  <footer>
+    Enterprise Agent Orchestrator &bull; Built for AI Engineering &amp; LLMOps Mastery
+  </footer>
+</div>
+</body>
+</html>
+
+
